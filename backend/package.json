@@ -1,0 +1,22 @@
+{
+  "name": "sudu-api",
+  "private": true,
+  "scripts": {
+    "setup": "node setup.js",
+    "dev": "node --env-file-if-exists=.env --watch server.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "seed": "node db/seed.js",
+    "test": "jest --runInBand"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.2.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6"
+  },
+  "devDependencies": {
+    "jest": "^30.1.0",
+    "supertest": "^7.1.4"
+  }
+}

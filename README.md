@@ -1,0 +1,162 @@
+# SuDu AI · Production Order Dashboard
+
+A single-plant prototype for production coordinators. Create an order, see its relative urgency, and move it through the shop floor. The four counters cover the entire order book. Search, status filters, and sorting apply to the table.
+
+## Run locally
+
+Use Node.js 24 LTS (24.15 or newer) and npm. The prototype was tested with Node 22.19 on Windows. Use a recent Node release to avoid engine warnings from transitive tooling. Start in the repository root.
+
+1. Install the API and initialize SQLite with ten sample orders.
+
+   ```sh
+   cd backend
+   npm ci
+   npm run setup
+   npm run seed
+   npm run dev
+   ```
+
+2. In a second terminal at the repository root, start the dashboard.
+
+   ```sh
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+3. Open [the dashboard](http://localhost:5173). Sign in as **operator** with the password generated in `backend/.env` (the value after `DASHBOARD_PASSWORD=`). Select **New order**, enter a product, whole-unit quantity and due date, then select **Create order**. Use **Start** and **Complete** to advance work. Refresh retrieves changes from other sessions.
+
+The server creates `backend/db/orders.sqlite` and applies `schema.sql` on startup. Seeding runs in a transaction and skips populated databases. Dates are relative to seed time. For a blank database, omit the seed step on first use. The API binds to 127.0.0.1 on port 3000. Vite proxies `/api` to that address. If changing `PORT`, update the proxy target in `frontend/vite.config.js`. Set `FRONTEND_ORIGIN` to change the allowed browser origin for direct API calls (default `http://localhost:5173`). Serve the built frontend with a same-origin reverse proxy for `/api`.
+
+## Architecture
+
+```text
+Vue 3 components → Pinia ordersStore → fetch /api/orders
+                                           ↓
+                         Session check → routes → controllers → validators
+                                           ↓
+                                    Orders service → SQLite
+                                           ↓
+                               Priority calculation
+```
+
+Vue's Composition API keeps table display and modal validation in small components. Pinia owns network requests, feedback, and confirmed records so the summary and table update together. Vite provides the dev proxy and production bundle. Express handles HTTP routing and centralized errors while the service owns persistence and scoring. SQLite provides constraints, transactional seeding and a local file with minimal operational setup. The app factory accepts an injected database so tests can run in isolation.
+
+This MVP assumes one tenant and one trusted operations team. A single operator account has read and write access to all orders. Clients see a snapshot and refresh manually. Writes are serialized in the UI, and concurrent clients use last-write-wins status updates.
+
+## Authentication
+
+Run `npm run setup` once inside `backend`. It generates a random password for the **operator** account and writes it to the ignored `backend/.env` file. Running setup again preserves an existing file. If you already have a backend environment file, add a strong, unique `DASHBOARD_PASSWORD` of at least 16 characters. The API refuses to start without it. Keep this value on the server and out of frontend environment variables. Restart the backend after changing the password.
+
+Sign in through the dashboard. The browser sends the session cookie to `/api` automatically. Select **Sign out** in the header to revoke the current session. Each session lasts eight hours from login. Restarting the API clears all sessions. A request with an expired session returns 401 and the dashboard clears local orders and shows the sign-in form.
+
+### API clients
+
+| Request | Body | Result |
+| --- | --- | --- |
+| POST /api/login | JSON with `username` set to `operator` and `password` set to the configured secret | 204 with a session cookie. Invalid credentials return 401. |
+| GET, POST or PATCH /api/orders and its subpaths | Send the session cookie with each request | Missing, expired or revoked sessions return 401. |
+| POST /api/logout | Send the session cookie and an empty JSON object `{}` | 204, revokes the session and expires the browser cookie. |
+
+Use `Content-Type: application/json` on POST and PATCH. The login endpoint limits failed attempts to ten per IP per 15 minutes, then responds with 429. For a command-line check, run this from the backend directory with the local API running. It reads the password from the environment file and keeps the cookie in memory.
+
+```sh
+node --env-file=.env --input-type=module -e "
+  const api = 'http://127.0.0.1:3000/api'
+  const headers = { 'Content-Type': 'application/json' }
+  const body = JSON.stringify({ username: 'operator', password: process.env.DASHBOARD_PASSWORD })
+  const login = await fetch(api + '/login', { method: 'POST', headers, body })
+  if (!login.ok) throw new Error('Login failed ' + login.status)
+  headers.Cookie = login.headers.get('set-cookie').split(';')[0]
+  const orders = await fetch(api + '/orders', { headers })
+  console.log('List', orders.status)
+  const logout = await fetch(api + '/logout', { method: 'POST', headers, body: '{}' })
+  console.log('Logout', logout.status)
+"
+```
+
+The prototype uses random opaque session IDs in an HttpOnly, SameSite=Strict cookie. Express keeps expiry times in process memory. Run behind HTTPS with `NODE_ENV=production` for Secure cookies. Multiple API processes would require shared session and throttling storage. The shared account gives everyone the same permissions and provides no individual audit trail.
+
+## API contract
+
+All request bodies use JSON. Dates are UTC calendar days in `YYYY-MM-DD`. Errors include `error` and `details`. Invalid input returns 400, missing orders return 404, and unexpected failures return a generic 500 response.
+
+| Request | Input | Success |
+| --- | --- | --- |
+| GET /api/orders | Optional `status` and `sort` | 200 array, newest first by default |
+| POST /api/orders | `{"productName":"Rotor Hub","quantity":400,"dueDate":"2099-05-12"}` | 201 order with generated ID and Pending status |
+| PATCH /api/orders/PO-00001 | `{"status":"In Progress"}` | 200 updated order |
+
+Names must contain 1–120 characters after trimming. Quantity must be a positive JavaScript safe integer. Creation accepts today or later. The API accepts any of `Pending`, `In Progress`, and `Completed` for corrections. The dashboard advances through those states in sequence. Sorting by `priorityScore` puts the highest score first. Sorting by `dueDate` puts the earliest date first. For example, call `GET /api/orders?status=Pending&sort=dueDate` with your session cookie.
+
+### Mock AI priority
+
+The service calculates a deterministic estimate on each read or write. Urgency starts at 70 points for orders due today or overdue and drops by seven points per day until it reaches zero. Each started block of 100 units adds one point, capped at 30. The sum ranges from 0 to 100. High starts at 70, Medium at 40, and Low covers 0–39. An order for 900 units due in five days scores 35 + 9 = 44 (Medium). Completed orders retain a score for comparison. Refresh after midnight UTC to recalculate the full list. The heuristic omits machine availability and material constraints.
+
+## Testing strategy
+
+Run each command from the repository root in a separate terminal after installation.
+
+```sh
+cd backend
+npm test
+```
+
+```sh
+cd frontend
+npm test
+npm run build
+```
+
+Jest and Supertest exercise creation, validation, filtering, sorting, status changes and missing records against an in-memory database using the same schema as development. A pure unit test checks priority arithmetic and its upper bound. Vitest and Vue Test Utils verify Pinia-driven table rows and the create-to-start flow using mocked HTTP and dialog methods.
+
+### Playwright browser tests
+
+Install both packages with `npm ci` in each directory first. From the project root, run the following commands. The suite starts its own servers and needs no seed step.
+
+```sh
+cd frontend
+npx playwright install chromium --only-shell
+npm run test:e2e
+```
+
+The browser fixture supplies a test-only password to the app factory. Each test opens a new SQLite `:memory:` database using the backend schema. A temporary HTTP server on a random loopback port routes API requests to Express and page requests to Vite. The fixture disables the development proxy, closes connections and disposes of the database after each case. Reloading within a test retains its orders. The next test starts empty.
+
+Use `npm run test:e2e -- --grep keyboard` to run just the keyboard case. For interactive debugging, install full Chromium with `npx playwright install chromium` and run `npm run test:e2e -- --debug`. Playwright saves failure traces under `frontend/test-results/`.
+
+| Local verification | Result |
+| --- | --- |
+| Backend Jest and Supertest | 14 passed |
+| Frontend Vitest | 2 passed |
+| Playwright Chromium | 8 passed |
+| Vite production build | Passed |
+
+The browser suite covers failed and successful sign-in, session restoration, sign-out, validation, creation, status changes, persistence after reload, search, filtering, both sort modes, pagination, recovery after a failed refresh and keyboard focus. The 320 and 375 pixel cases check that the order details, actions, toolbar and calendar fit at phone widths in Chromium.
+
+### Calendar and motion
+
+The due date picker adapts the [shadcn-vue Calendar](https://www.shadcn-vue.com/docs/components/calendar) with Reka UI and scoped CSS. Its MIT notice is in [the component directory](frontend/src/ui/LICENSE-shadcn-vue.txt). Open the picker with Enter, use arrow keys to move between dates, and press Enter to select or Escape to cancel. **Today (UTC)** uses the same calendar day as the API. The dashboard honors the system reduced-motion preference for dialog entrances, feedback and button transitions.
+
+## Scaling and distributed systems
+
+1. **Thousands of orders.** Move filtering and pagination into SQL. Use the existing status and due-date index, add an ID tie-breaker for cursor pagination, and measure query plans against representative data. Return aggregate counts separately so cards remain accurate. Materialize daily priority with a scoring date and index it with order ID for ranked pages.
+2. **Concurrent plants and millions of orders.** Migrate to PostgreSQL with versioned migrations, a verified backfill and a short write freeze for cutover. Check row counts, statuses and IDs before switching traffic. Add tenant-scoped indexes and optimistic version checks for status changes. Route reporting to read replicas and read-after-write requests to the primary. Cache frequent summaries in Redis by tenant and filter, invalidate on writes, and expire scores at UTC midnight.
+3. **Independent services.** Put an API Gateway in front of an Auth/RBAC Service, Order Service and Scheduling/AI Priority Service. Enforce plant-level permissions on each operation. Keep the Order Service authoritative for lifecycle changes. Write events to an outbox in the same transaction as the order, then publish them to Kafka keyed by order ID. Consumers deduplicate event IDs, reject stale versions, retry transient failures and route persistent failures to a dead-letter topic. The scheduler publishes versioned scores and the dashboard receives updates through server-sent events. Monitor event lag, queue depth, replica lag and API latency before adding capacity.
+
+## Stakeholder Alignment
+
+SuDu AI aims to automate 80% of routine manufacturing operations. This dashboard gives production teams a shared view of what is waiting, what is underway and what is finished. It assigns order numbers and ranks work automatically so coordinators can spend less time sorting spreadsheets and more time resolving delays. A pilot can measure minutes spent planning each shift, manual status updates and on-time completion to identify which scheduling decisions are ready for automation.
+
+## AI Usage Log
+
+Copy this template for each interaction and verify the wording against the original transcript.
+
+| Field | Entry to verify |
+| --- | --- |
+| Date, tool and model | [Record date, assistant and model version] |
+| Exact prompt summary | [Summarize the exact request and constraints, then link or paste the original prompt] |
+| Output summary | [List generated files, decisions and test results] |
+| Architecture review and adaptations | [Record module boundaries, state ownership and changes made during review] |
+| Security review and adaptations | [Record input checks, SQL binding, CORS scope and access assumptions reviewed] |
+| Scalability review and adaptations | [Record measured limitations and deferred database, caching or messaging work] |
+| Verification | [Reviewer, commands run, outcomes and remaining issues] |

@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY,
+  productName TEXT NOT NULL CHECK(length(trim(productName)) BETWEEN 1 AND 120),
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  dueDate TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','In Progress','Completed'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS orders_status_due ON orders(status, dueDate);

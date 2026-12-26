@@ -1,0 +1,23 @@
+import { test, expect, credentials } from './fixtures.js'
+
+test('requires credentials, restores the session and revokes access on sign-out', async ({ page }) => {
+  await page.goto('/')
+  const signIn = page.getByRole('button', { name: 'Sign in' })
+  const username = page.getByLabel('Username')
+  const password = page.getByLabel('Password')
+  await expect(signIn).toBeVisible()
+  await expect(page.getByRole('table')).toHaveCount(0)
+  await username.fill(credentials.username)
+  await password.fill('wrong')
+  await signIn.click()
+  await expect(page.getByRole('alert')).toContainText('Incorrect')
+  await password.fill(credentials.password)
+  await password.press('Enter')
+  await expect(page.getByRole('table')).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(signIn).toBeVisible()
+  expect((await page.request.get('/api/orders')).status()).toBe(401)
+  await page.reload()
+  await expect(signIn).toBeVisible()
+})
