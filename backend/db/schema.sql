@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS orders (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
   productName TEXT NOT NULL CHECK(length(trim(productName)) BETWEEN 1 AND 120),
   quantity INTEGER NOT NULL CHECK(quantity > 0),
   dueDate TEXT NOT NULL,

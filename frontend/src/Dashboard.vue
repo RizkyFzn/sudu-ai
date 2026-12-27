@@ -1,43 +1,59 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
-import { Layers, Clock3, Loader, CircleCheck, Plus, Search, ArrowDownWideNarrow, RefreshCw, Sparkles } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { Archive, Table2, Columns3, Layers, Clock3, Loader, CircleCheck, Plus, Search, ArrowDownWideNarrow, RefreshCw } from 'lucide-vue-next'
 import { useOrdersStore, statuses } from './ordersStore'
 import OrderTable from './OrderTable.vue'
+import OrderPagination from './OrderPagination.vue'
+import OrderActions from './OrderActions.vue'
+import OrderBoard from './OrderBoard.vue'
+import OrderToast from './OrderToast.vue'
 import CreateOrder from './CreateOrder.vue'
 import ChangePassword from './ChangePassword.vue'
 
 const store = useOrdersStore()
 const dialog = ref()
+const actions = ref()
+const view = ref('Table')
+const kanban = computed(() => view.value === 'Kanban')
+const archived = computed(() => view.value === 'Archived')
+const active = computed(() => store.orders.filter(row => !row.archived))
+
+function switchView(name) {
+  view.value = name
+  status.value = ''
+  page.value = 1
+}
+
+function onRemoved() {
+  searchBox.value?.focus()
+}
+const searchBox = ref()
 const search = ref('')
 const filter = ref()
-const previous = ref()
-const next = ref()
-async function changePage(target) {
-  page.value = target
-  await nextTick()
-  if (next.value.disabled) previous.value.focus()
-  else if (previous.value.disabled) next.value.focus()
-}
 const status = ref('')
 const sort = ref('Newest first')
 const page = ref(1)
 const size = 8
 const icons = [Layers, Clock3, Loader, CircleCheck]
-const summary = computed(() => ['Total orders', ...statuses].map((label, index) => ({
-  label, count: index ? store.orders.filter(row => row.status === label).length : store.orders.length
+const summary = computed(() => ['Active orders', ...statuses].map((label, index) => ({
+  label, count: index ? active.value.filter(row => row.status === label).length : active.value.length
 })))
 const rows = computed(() => {
   const query = search.value.trim().toLowerCase()
   const result = store.orders.filter(row =>
+    !!row.archived === archived.value &&
     (!status.value || row.status === status.value) &&
     (row.productName + ' ' + row.orderId).toLowerCase().includes(query))
   if (sort.value === 'Priority score') result.sort((a, b) => b.priorityScore - a.priorityScore)
   if (sort.value === 'Due date') result.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
   return result
 })
-const current = computed(() => Math.min(page.value, Math.ceil(rows.value.length / size) || 1))
-const offset = computed(() => (current.value - 1) * size)
-function reset() {
+const pageCount = computed(() => Math.ceil(rows.value.length / size) || 1)
+watch(pageCount, count => { page.value = Math.min(page.value, count) })
+const offset = computed(() => (page.value - 1) * size)
+function onCreated() {
+  if (archived.value) switchView('Table')
+
   search.value = status.value = ''
   sort.value = 'Newest first'
   page.value = 1
@@ -64,12 +80,16 @@ function reset() {
         <div>{{ item.label }}<strong>{{ store.loading ? '…' : item.count }}</strong></div>
       </article>
     </section>
-    <div role="status" class="feedback">{{ store.feedback }}</div>
     <div role="alert" class="error">{{ store.error }}</div>
     <section class="panel" aria-label="Orders">
       <div class="toolbar" @input="page = 1">
-        <label class="search"><Search/><input aria-label="Search orders" v-model="search" type="search" placeholder="Search by order ID or product"></label>
-        <select ref="filter" aria-label="Filter by status" v-model="status">
+        <div class="views" role="group" aria-label="Order view">
+          <button :aria-pressed="view === 'Table'" @click="switchView('Table')"><Table2/>Table</button>
+          <button :aria-pressed="kanban" @click="switchView('Kanban')"><Columns3/>Kanban</button>
+          <button :aria-pressed="archived" @click="switchView('Archived')"><Archive/>Archived</button>
+        </div>
+        <label class="search"><Search/><input ref="searchBox" aria-label="Search orders" v-model="search" type="search" placeholder="Search by order ID or product"></label>
+        <select v-if="!kanban" ref="filter" aria-label="Filter by status" v-model="status">
           <option value="">All statuses</option><option v-for="s in statuses" :key="s">{{ s }}</option>
         </select>
         <label class="sort"><ArrowDownWideNarrow/><select aria-label="Sort orders" v-model="sort">
@@ -77,14 +97,13 @@ function reset() {
         </select></label>
         <button aria-label="Refresh orders" title="Refresh orders" :aria-disabled="store.loading || !!store.saving" @click="store.fetchOrders()"><RefreshCw/></button>
       </div>
-      <OrderTable @removed="filter.focus()" :rows="rows.slice(offset, offset + size)"/>
-      <footer>
-        <span aria-live="polite">{{ rows.length ? offset+1 + '–' + Math.min(rows.length, offset+size) + ' of ' : '' }}{{ rows.length }} orders</span>
-        <button ref="previous" :disabled="current === 1" @click="changePage(current - 1)">Previous</button>
-        <button ref="next" :disabled="offset + size >= rows.length" @click="changePage(current + 1)">Next</button>
-      </footer>
+      <OrderBoard v-if="kanban" @manage="actions.open($event)" :rows="rows"/>
+      <OrderTable v-else @manage="actions.open($event)" @removed="filter.focus()" :rows="rows.slice(offset, offset + size)"/>
+      <OrderPagination v-if="!kanban" :page="page" :size="size" :total="rows.length" @change="page = $event"/>
     </section>
-    <p class="note"><Sparkles/>Priority estimates use order quantity and time until due. Higher scores indicate greater urgency.</p>
-    <CreateOrder ref="dialog" @created="reset"/>
+    <CreateOrder ref="dialog" @created="onCreated"/>
+    <OrderActions ref="actions" @edit="dialog.open($event)" @removed="onRemoved"/>
+    <OrderToast v-if="store.notification" :key="store.notification.title" :notification="store.notification"
+      @dismiss="store.notification = null"/>
   </main>
 </template>

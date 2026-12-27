@@ -15,17 +15,45 @@ function creation(body, today) {
   return { productName: productName.trim(), quantity, dueDate }
 }
 
-function filters({ status, sort }) {
+function filters({ status, sort, archived = 'false' }) {
+  validate(['true', 'false', 'all'].includes(archived), 'Invalid archive filter.')
   validate(status === undefined || statuses.includes(status), 'Unknown status.')
   validate(sort === undefined || ['priorityScore', 'dueDate'].includes(sort), 'Unknown sort field.')
-  return { status, sort }
+  return { status, sort, archived }
 }
 
-function change(id, body) {
-  validate(statuses.includes(body?.status), 'Unknown status.')
+function orderNumber(id) {
   const number = Number(id.replace(/^PO-/, ''))
   validate(/^(PO-)?\d+$/.test(id) && Number.isSafeInteger(number), 'Invalid order ID.')
-  return [number, body.status]
+  return number
 }
 
-module.exports = { creation, filters, change }
+// Build a partial update only from these explicit column names.
+function change(body, today, existing) {
+  validate(body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length,
+    'Provide order fields to update.')
+  if (Object.hasOwn(body, 'archived')) {
+    validate(typeof body.archived === 'boolean' && Object.keys(body).length === 1,
+      'Send archived as a boolean on its own.')
+    return { archived: Number(body.archived) }
+  }
+  validate(Object.keys(body).every(key => ['productName', 'quantity', 'dueDate', 'status'].includes(key)),
+    'Unknown or read-only order field.')
+  if (existing.archived) {
+    throw Object.assign(new Error('Archived order'), { status: 409, details: 'Restore this order before editing it.' })
+  }
+  const fields = {}
+  if (Object.hasOwn(body, 'status')) {
+    validate(statuses.includes(body.status), 'Unknown status.')
+    fields.status = body.status
+  }
+  if (['productName', 'quantity', 'dueDate'].some(key => Object.hasOwn(body, key))) {
+    const merged = { ...existing, ...body }
+    // An overdue order can be corrected without rescheduling it.
+    const minimum = merged.dueDate === existing.dueDate ? existing.dueDate : today
+    Object.assign(fields, creation(merged, minimum))
+  }
+  return fields
+}
+
+module.exports = { creation, filters, change, orderNumber }

@@ -4,7 +4,7 @@ export const statuses = ['Pending', 'In Progress', 'Completed']
 
 export const useOrdersStore = defineStore('ordersStore', {
   state: () => ({
-    authenticated: null, orders: [], loading: false, saving: '', error: '', feedback: '', connected: null
+    authenticated: null, orders: [], loading: false, saving: '', error: '', feedback: '', notification: null, connected: null
   }),
   actions: {
     async signIn(username, password) {
@@ -77,9 +77,11 @@ export const useOrdersStore = defineStore('ordersStore', {
       if (this.loading || this.saving) return false
       this.loading = method === 'GET'
       this.saving = this.loading ? '' : id || 'new'
-      this.error = this.feedback = ''
+      this.error = ''
+      if (method !== 'GET') this.notification = null
       try {
-        const response = await fetch('/api/orders' + (id ? '/' + id : ''), {
+        const url = '/api/orders' + (id ? '/' + id : '')
+        const response = await fetch(this.loading ? url + '?archived=all' : url, {
           method,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(data)
@@ -91,16 +93,32 @@ export const useOrdersStore = defineStore('ordersStore', {
           if (expired) this.error = 'Session expired. Please sign in again.'
           return false
         }
-        const result = await response.json()
+        const result = response.status === 204 ? null : await response.json()
         this.connected = true
         this.authenticated = true
         if (!response.ok) throw new Error(result.details || 'Request failed.')
-        if (this.loading) this.orders = result
-        else {
-          if (id) this.orders = this.orders.map(row => row.orderId === id ? result : row)
-          else this.orders.unshift(result)
-          this.feedback = result.orderId + (id ? ' updated to ' + result.status : ' created.')
+        if (method === 'GET') {
+          this.orders = result
+          return true
         }
+        if (method === 'POST') {
+          this.orders.unshift(result)
+          this.notify(result, 'created')
+          return result
+        }
+        const index = this.orders.findIndex(row => row.orderId === id)
+        const order = this.orders[index]
+        if (method === 'DELETE') {
+          if (order) {
+            this.orders.splice(index, 1)
+            this.notify(order, 'permanently deleted')
+          }
+          return true
+        }
+        if (order) this.orders[index] = result
+        if (data.archived !== undefined) this.notify(result, result.archived ? 'archived' : 'restored')
+        else if (order && order.status !== result.status) this.notify(result, 'updated to ' + result.status)
+        else this.notify(result, 'saved')
         return true
       } catch (error) {
         const offline = error instanceof TypeError || error instanceof SyntaxError
@@ -112,11 +130,22 @@ export const useOrdersStore = defineStore('ordersStore', {
         this.saving = ''
       }
     },
+    notify(order, action) {
+      this.notification = { title: order.orderId + ' ' + action + '.', product: order.productName }
+    },
     fetchOrders() { return this.request('GET') },
     createOrder(order) { return this.request('POST', order) },
+    editOrder(order, fields) { return this.request('PATCH', fields, order.orderId) },
+    setArchived(order, archived) { return this.request('PATCH', { archived }, order.orderId) },
+    deleteOrder(order) { return this.request('DELETE', {}, order.orderId) },
+    moveOrder(order, status) {
+      if (status !== order.status && statuses.includes(status)) {
+        return this.request('PATCH', { status }, order.orderId)
+      }
+    },
     advance(order) {
       const status = statuses[statuses.indexOf(order.status) + 1]
-      if (status) return this.request('PATCH', { status }, order.orderId)
+      return this.moveOrder(order, status)
     }
   }
 })

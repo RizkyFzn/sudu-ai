@@ -76,3 +76,79 @@ test('rejects an expired session even if the client keeps its cookie', async () 
     clock.mockRestore()
   }
 })
+
+test('edits fields, recalculates priority and leaves invalid edits unapplied', async () => {
+  const { body } = await api.post(path).send(order)
+  const url = path + '/' + body.orderId
+  const updated = await api.patch(url).send({ productName: '  Motor  ', quantity: 2000, status: 'In Progress' }).expect(200)
+  expect(updated.body).toMatchObject({ orderId: body.orderId, productName: 'Motor', quantity: 2000,
+    priorityScore: 20, dueDate: order.dueDate, status: 'In Progress' })
+  for (const invalid of [{ quantity: 0 }, { dueDate: '2000-01-01' }, { productName: ' ' }, { id: 77 }, {}, { archived: 1 }]) {
+    await api.patch(url).send(invalid).expect(400)
+  }
+  expect((await api.get(path)).body).toEqual([updated.body])
+})
+
+test('archives separately from status, blocks edits and restores the original order', async () => {
+  const { body } = await api.post(path).send(order)
+  const url = path + '/' + body.orderId
+  await api.patch(url).send({ status: 'Completed' }).expect(200)
+  await api.patch(url).send({ archived: true }).expect(200)
+  expect((await api.get(path)).body).toEqual([])
+  const archived = await api.get(path).query({ archived: 'true' }).expect(200)
+  expect(archived.body[0]).toMatchObject({ orderId: body.orderId, status: 'Completed', archived: true })
+  await api.patch(url).send({ status: 'Pending' }).expect(409)
+  await api.patch(url).send({ archived: false }).expect(200)
+  expect((await api.get(path)).body[0]).toMatchObject({ archived: false, status: 'Completed' })
+})
+
+test('permanently deletes an archived order without recycling its ID', async () => {
+  const { body } = await api.post(path).send(order)
+  const url = path + '/' + body.orderId
+  await request(app).delete(url).expect(401)
+  await api.patch(url).send({ archived: true }).expect(200)
+  await api.delete(url).expect(204)
+  await api.delete(url).send({}).expect(404)
+  expect((await api.get(path).query({ archived: 'all' })).body).toEqual([])
+  expect((await api.post(path).send(order)).body.orderId).not.toBe(body.orderId)
+})
+
+test('can edit quantity without changing an existing overdue due date', async () => {
+  const { body } = await api.post(path).send(order)
+  db.prepare('UPDATE orders SET dueDate = ?').run('2020-01-01')
+  const updated = await api.patch(path + '/' + body.orderId).send({ quantity: 90 }).expect(200)
+  expect(updated.body.dueDate).toBe('2020-01-01')
+})
+
+test('migrates legacy orders once, preserving IDs, data, and existing credentials', () => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const Database = require('better-sqlite3')
+  const dir = fs.mkdtempSync(require('node:path').join(os.tmpdir(), 'po-migration-'))
+  const file = require('node:path').join(dir, 'test.sqlite')
+  let old = new Database(file)
+  try {
+    old.exec(`
+      CREATE TABLE orders(id INTEGER PRIMARY KEY,productName TEXT,quantity INTEGER,dueDate TEXT,status TEXT);
+      CREATE TABLE operator_password(id INTEGER PRIMARY KEY,salt BLOB,hash BLOB);
+      INSERT INTO operator_password VALUES(1,x'1234',x'5678');
+      INSERT INTO orders VALUES(43,'Drive',30,'2021-01-01','Completed');
+    `)
+    old.close()
+    old = require('./db')(file)
+    expect(old.prepare('SELECT * FROM orders').get()).toEqual({
+      id: 43, productName: 'Drive', quantity: 30, dueDate: '2021-01-01', status: 'Completed', archived: 0
+    })
+    old.exec('UPDATE orders SET archived=1')
+    old.close()
+    old = require('./db')(file)
+    expect(old.prepare('SELECT archived FROM orders').get().archived).toBe(1)
+    expect(old.prepare('SELECT hex(hash) AS value FROM operator_password').get().value).toBe('5678')
+    old.exec("DELETE FROM orders; INSERT INTO orders(productName,quantity,dueDate) VALUES('Hub',12,'2099-12-31')")
+    expect(old.prepare('SELECT id FROM orders').get().id).toBe(44)
+  } finally {
+    if (old.open) old.close()
+    fs.unlinkSync(file)
+    fs.rmdirSync(dir)
+  }
+})

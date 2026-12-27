@@ -66,8 +66,8 @@ module.exports = function createAuth(db, initialPassword) {
     if (!(await matches(currentPassword, snapshot))) {
       return res.status(403).json({ error: 'Forbidden', details: 'Current password is incorrect.' })
     }
-    if (typeof newPassword !== 'string' || newPassword.trim().length < 16 || newPassword.length > 128) {
-      return res.status(400).json({ error: 'Invalid password', details: 'Use 16–128 characters, excluding outer spaces from the minimum.' })
+    if (typeof newPassword !== 'string' || newPassword.trim().length < 8 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'Invalid password', details: 'Use 8–128 characters.' })
     }
     if (newPassword === currentPassword) {
       return res.status(400).json({ error: 'Invalid password', details: 'Choose a different password.' })

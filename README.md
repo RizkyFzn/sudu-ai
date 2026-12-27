@@ -1,6 +1,19 @@
 # SuDu AI · Production Order Dashboard
 
-A single-plant prototype for production coordinators. Create an order, see its relative urgency, and move it through the shop floor. The four counters cover the entire order book. Search, status filters, and sorting apply to the table.
+Production coordinators can create POs, see which jobs are most urgent, and track work from **Pending** through **In Progress** to **Completed**. Table and Kanban share the same records. The summary counts exclude archived orders.
+
+## Live demo
+
+[Open the production order dashboard](https://sudu-orders-demo.coyshark11.chatgpt.site) and sign in as **operator** with the demo password shared separately. Use sample data only. Each browser has an isolated workspace that expires after seven days of inactivity. Changing the demo password applies only to that workspace.
+
+### Try a complete order workflow
+
+1. Select **New order**, enter a product and quantity, and choose **Today (UTC)**. The confirmation toast shows the assigned PO number. Search for that number to find the same order in any view.
+2. In **Kanban**, drag the card to **In Progress** or use its status selector. Return to **Table** to verify the change.
+3. Open **Order actions → Edit order**. Change the quantity or due date, then check the updated priority. The info icon beside **AI Priority** explains the score.
+4. Select **Archive order** and check that the active total drops by one. Go to **Archived → Order actions → Restore order** to return the PO to its previous status.
+
+The live demo runs on a Cloudflare Worker with a D1 database and separate demo credentials. The local project below uses Express and SQLite. Local credentials and order records stay on your machine.
 
 ## Run locally
 
@@ -28,6 +41,24 @@ Use Node.js 24 LTS (24.15 or newer) and npm. The prototype was tested with Node 
 
 The server creates `backend/db/orders.sqlite` and applies `schema.sql` on startup. Seeding runs in a transaction and skips populated databases. Dates are relative to seed time. For a blank database, omit the seed step on first use. The API binds to 127.0.0.1 on port 3000. Vite proxies `/api` to that address. If changing `PORT`, update the proxy target in `frontend/vite.config.js`. Set `FRONTEND_ORIGIN` to change the allowed browser origin for direct API calls (default `http://localhost:5173`). Serve the built frontend with a same-origin reverse proxy for `/api`.
 
+## Working with production orders
+
+Table and Archived show eight orders per page. Select a numbered button to jump directly to a page. On smaller screens or when there are more than seven pages, use **Go to page** to select any page. Search, sorting, and status filters reset the results to page one. Hover over or focus the info icon beside **AI Priority** to see how urgency is estimated. Tap the icon on mobile. Press Escape or tap outside to close the tooltip.
+
+Choose **Kanban** in the toolbar to see all matching orders grouped by status. Drag an order to a different column or use the status selector on its card. Each change saves through the same API as the table. If saving fails, the original status stays in place and an error appears. Search and sorting work in both views. Switching to Kanban clears the table status filter so every destination is available.
+
+After the API confirms an order change, a five-second toast shows the order ID, product name and action. This covers creation, status changes in Table and Kanban, edits, archiving, restoring and permanent deletion. New confirmations replace the previous toast. Hover or focus the notification to pause dismissal. Use its close button to dismiss it immediately.
+
+### Edit, archive, restore and delete
+
+Open **Order actions** (the three dots) beside an order in Table or on its Kanban card. **Edit order** lets you change the product name, quantity, status and due date. The ID stays fixed. Changing the quantity or due date recalculates priority. An existing overdue date can stay as-is.
+
+**Archive order** removes the PO from Table, Kanban and the summary counts. Open **Archived** to search for it and choose **Restore order** to return it to the same status. Archived orders must be restored before editing.
+
+**Delete order** opens a confirmation with the PO number, product and quantity. **Cancel** leaves it intact. **Delete permanently** removes the record and cannot be undone. Use Archive when you may need to recover the order.
+
+On first API startup after this upgrade, SQLite migrates existing orders in a transaction. Original IDs, status and sign-in settings are retained. Back up the SQLite file before upgrading a populated installation.
+
 ## Architecture
 
 ```text
@@ -53,7 +84,7 @@ Sign in through the dashboard. The browser sends the session cookie to `/api` au
 ### Change the operator password
 
 1. Sign in as **operator**. Select **Change password** in the header (the key icon on mobile).
-2. Enter the current password, then enter and confirm a different password of 16–128 characters. Leading and trailing spaces do not count toward the minimum.
+2. Enter the current password, then enter and confirm a different password of 8–128 characters.
 3. Select **Save password**. All sessions end immediately. Sign in again with the new password.
 
 The API stores a random salt and a scrypt hash in the single-row `operator_password` table inside the orders database. Once that row exists, it takes precedence over `DASHBOARD_PASSWORD` on every restart. Editing the environment file will no longer change the login. Keep the SQLite file private and include it in protected backups. A fresh database uses the initial password again.
@@ -63,7 +94,7 @@ The API stores a random salt and a scrypt hash in the single-row `operator_passw
 | Request | Body | Result |
 | --- | --- | --- |
 | POST /api/login | JSON with `username` set to `operator` and `password` set to the configured secret | 204 with a session cookie. Invalid credentials return 401. |
-| GET, POST or PATCH /api/orders and its subpaths | Send the session cookie with each request | Missing, expired or revoked sessions return 401. |
+| GET, POST, PATCH or DELETE /api/orders and its subpaths | Send the session cookie with each request | Missing, expired or revoked sessions return 401. |
 | POST /api/change-password | Session cookie and JSON with currentPassword and newPassword | 204 revokes all sessions. Missing or expired sessions return 401, an incorrect current password returns 403, and invalid passwords or repeating the current password return 400. |
 | POST /api/logout | Send the session cookie and an empty JSON object `{}` | 204, revokes the session and expires the browser cookie. |
 
@@ -92,11 +123,13 @@ All request bodies use JSON. Dates are UTC calendar days in `YYYY-MM-DD`. Errors
 
 | Request | Input | Success |
 | --- | --- | --- |
-| GET /api/orders | Optional `status` and `sort` | 200 array, newest first by default |
+| GET /api/orders | Optional `status`, `sort` and `archived` (false by default, true for archived, all for both) | 200 array, newest first by default |
 | POST /api/orders | `{"productName":"Rotor Hub","quantity":400,"dueDate":"2099-05-12"}` | 201 order with generated ID and Pending status |
-| PATCH /api/orders/PO-00001 | `{"status":"In Progress"}` | 200 updated order |
+| PATCH /api/orders/PO-00001 | One or more of productName, quantity, dueDate, status | 200 updated order with recalculated priority |
+| PATCH /api/orders/PO-00001 | `{"archived":true}` or `{"archived":false}` alone | 200 archived or restored order. Editing an archived PO returns 409. |
+| DELETE /api/orders/PO-00001 | No body required | 204 on deletion, 404 if absent |
 
-Names must contain 1–120 characters after trimming. Quantity must be a positive JavaScript safe integer. Creation accepts today or later. The API accepts any of `Pending`, `In Progress`, and `Completed` for corrections. The dashboard advances through those states in sequence. Sorting by `priorityScore` puts the highest score first. Sorting by `dueDate` puts the earliest date first. For example, call `GET /api/orders?status=Pending&sort=dueDate` with your session cookie.
+Names must contain 1–120 characters after trimming. Quantity must be a positive JavaScript safe integer. Creation accepts today or later. The API accepts any of `Pending`, `In Progress`, and `Completed` for corrections. Table shortcuts advance sequentially. Edit and Kanban allow corrections. Sorting by `priorityScore` puts the highest score first. Sorting by `dueDate` puts the earliest date first. For example, call `GET /api/orders?status=Pending&sort=dueDate` with your session cookie.
 
 ### Mock AI priority
 
@@ -135,12 +168,12 @@ Use `npm run test:e2e -- --grep keyboard` to run just the keyboard case. For int
 
 | Local verification | Result |
 | --- | --- |
-| Backend Jest and Supertest | 22 passed |
+| Backend Jest and Supertest | 27 passed |
 | Frontend Vitest | 2 passed |
-| Playwright Chromium | 9 passed |
+| Playwright Chromium | 17 passed |
 | Vite production build | Passed |
 
-The browser suite covers password changes, reauthentication, failed and successful sign-in, session restoration, sign-out, validation, creation, status changes, persistence after reload, search, filtering, both sort modes, pagination, recovery after a failed refresh and keyboard focus. The 320 and 375 pixel cases check that the order details, actions, toolbar and calendar fit at phone widths in Chromium.
+The browser suite covers status toasts, direct page jumps, priority tooltips on hover, focus and touch, editing, archiving, restoration, delete confirmation and retry, password changes, reauthentication, failed and successful sign-in, session restoration, sign-out, validation, creation, status changes, persistence after reload, search, filtering, both sort modes, pagination, recovery after a failed refresh and keyboard focus. The 320 and 375 pixel cases check that the order details, actions, toolbar and calendar fit at phone widths in Chromium.
 
 ### Calendar and motion
 
@@ -158,7 +191,15 @@ SuDu AI aims to automate 80% of routine manufacturing operations. This dashboard
 
 ## AI Usage Log
 
-Copy this template for each interaction and verify the wording against the original transcript.
+The following summary describes the implementation and verification work. The template below is for recording individual prompts and reviewer sign-off.
+
+| Request | Implementation and verification |
+| --- | --- |
+| Build the order workflow and prioritize work | Vue and Pinia drive the table and Kanban board. Express validates requests. Tests cover persistence, scoring and status corrections. |
+| Secure access and support password changes | Session cookies protect the API. Password changes revoke sessions. The initial credential and local database are excluded from Git. |
+| Add PO management and feedback | The UI waits for the API before confirming changes. Browser tests cover edits, archive and restore, deletion, failed moves, keyboard controls and mobile layouts. |
+
+### Prompt review template
 
 | Field | Entry to verify |
 | --- | --- |

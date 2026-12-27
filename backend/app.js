@@ -14,7 +14,7 @@ module.exports = function createApp(db, password = process.env.DASHBOARD_PASSWOR
     next()
   })
   function requireJson(req, res, next) {
-    if (!['GET', 'HEAD'].includes(req.method) && !req.is('application/json')) {
+    if (!['GET', 'HEAD', 'DELETE'].includes(req.method) && !req.is('application/json')) {
       return res.status(415).json({ error: 'Unsupported media type', details: 'Send application/json.' })
     }
     next()

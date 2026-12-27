@@ -3,7 +3,7 @@ const openDatabase = require('./db')
 const createApp = require('./app')
 
 const initial = 'initial-test-password'
-const replacement = 'second-test-password'
+const replacement = 'Test-8ok'
 const path = '/api/change-password'
 const login = (api, password) => api.post('/api/login').send({ username: 'operator', password })
 
@@ -24,7 +24,7 @@ test('requires an active session and the current password', async () => {
   await login(request(app), initial).expect(204)
 })
 
-test.each(['short', initial, ' '.repeat(20), 'a'.repeat(129), 123])('rejects invalid replacement %j', async newPassword => {
+test.each(['1234567', initial, ' '.repeat(20), 'a'.repeat(129), 123])('rejects invalid replacement %j', async newPassword => {
   await agent.post(path).send({ currentPassword: initial, newPassword }).expect(400)
   expect(db.prepare('SELECT * FROM operator_password').get()).toBeUndefined()
 })

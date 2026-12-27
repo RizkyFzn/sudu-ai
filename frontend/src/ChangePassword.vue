@@ -15,8 +15,8 @@ function clear() {
 }
 
 async function submit() {
-  if (replacement.value.trim().length < 16) {
-    error.value = 'Use at least 16 characters excluding leading and trailing spaces.'
+  if (replacement.value.trim().length < 8) {
+    error.value = 'Use at least 8 characters.'
     return
   }
   if (current.value === replacement.value) {
@@ -47,7 +47,7 @@ async function submit() {
       <input type="hidden" autocomplete="username" value="operator">
       <label>Current password<input v-model="current" type="password" autocomplete="current-password" required autofocus></label>
       <label>New password<input v-model="replacement" type="password" autocomplete="new-password" required maxlength="128" aria-describedby="password-help"></label>
-      <p id="password-help">Use 16–128 characters.</p>
+      <p id="password-help">Use at least 8 characters.</p>
       <label>Confirm new password<input v-model="confirmation" type="password" autocomplete="new-password" required maxlength="128"></label>
       <p class="error" role="alert">{{ error }}</p>
       <button class="primary" :disabled="!!store.saving">{{ store.saving ? 'Saving…' : 'Save password' }}</button>

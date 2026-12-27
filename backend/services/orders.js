@@ -10,20 +10,27 @@ function ordersService(db) {
   const all = db.prepare('SELECT * FROM orders ORDER BY id DESC')
   const filtered = db.prepare('SELECT * FROM orders WHERE status = ? ORDER BY id DESC')
   const insert = db.prepare('INSERT INTO orders(productName, quantity, dueDate) VALUES (?, ?, ?) RETURNING *')
-  const update = db.prepare('UPDATE orders SET status = ? WHERE id = ? RETURNING *')
+  const find = db.prepare('SELECT * FROM orders WHERE id = ?')
+  const remove = db.prepare('DELETE FROM orders WHERE id = ?')
+  const update = db.prepare(`
+    UPDATE orders SET productName=@productName, quantity=@quantity, dueDate=@dueDate,
+      status=@status, archived=@archived WHERE id=@id RETURNING *
+  `)
 
-  function present({ id, ...order }, today) {
+  function present({ id, archived, ...order }, today) {
     return {
       orderId: 'PO-' + String(id).padStart(5, '0'),
       ...order,
+      archived: !!archived,
       ...priority(order.quantity, order.dueDate, today)
     }
   }
 
   return {
-    list({ status, sort }, today) {
+    list({ status, sort, archived }, today) {
       const rows = status ? filtered.all(status) : all.all()
-      const orders = rows.map(row => present(row, today))
+      const orders = rows.filter(row => archived === 'all' || !!row.archived === (archived === 'true'))
+        .map(row => present(row, today))
       if (sort === 'priorityScore') orders.sort((a, b) => b.priorityScore - a.priorityScore)
       if (sort === 'dueDate') orders.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
       return orders
@@ -31,9 +38,13 @@ function ordersService(db) {
     create({ productName, quantity, dueDate }, today) {
       return present(insert.get(productName, quantity, dueDate), today)
     },
-    update(id, status, today) {
-      const row = update.get(status, id)
-      return row && present(row, today)
+    update(id, changes, today) {
+      const row = find.get(id)
+      if (!row) return
+      return present(update.get({ ...row, ...changes(row) }), today)
+    },
+    remove(id) {
+      return remove.run(id).changes
     }
   }
 }

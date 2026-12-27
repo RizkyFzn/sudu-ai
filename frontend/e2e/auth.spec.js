@@ -34,9 +34,13 @@ test('operator changes password on mobile and signs back in', async ({ page }) =
   await expect(change).toBeFocused()
   await change.click()
   await current.fill('incorrect')
-  const password = 'replacement-playwright-credential'
-  await page.getByLabel('New password', { exact: true }).fill(password)
+  const password = 'Test-8ok'
   const confirm = page.getByLabel('Confirm new password')
+  await page.getByLabel('New password', { exact: true }).fill('1234567')
+  await confirm.fill('1234567')
+  await confirm.press('Enter')
+  await expect(page.getByRole('dialog')).toContainText('Use at least 8 characters.')
+  await page.getByLabel('New password', { exact: true }).fill(password)
   await confirm.fill('typo')
   const submit = page.getByRole('button', { name: 'Save password' })
   await submit.click()

@@ -8,5 +8,6 @@ module.exports = function ordersRouter(db) {
   router.get('/', orders.list)
   router.post('/', orders.create)
   router.patch('/:id', orders.update)
+  router.delete('/:id', orders.remove)
   return router
 }

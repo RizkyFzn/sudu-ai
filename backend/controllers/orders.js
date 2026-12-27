@@ -11,10 +11,16 @@ module.exports = function ordersController(service) {
       res.status(201).json(service.create(validate.creation(req.body, date), date))
     },
     update(req, res) {
-      const [id, status] = validate.change(req.params.id, req.body)
-      const order = service.update(id, status, today())
+      const date = today()
+      const order = service.update(validate.orderNumber(req.params.id), row => validate.change(req.body, date, row), date)
       if (!order) return res.status(404).json({ error: 'Order not found', details: 'Refresh the order list.' })
       res.json(order)
+    },
+    remove(req, res) {
+      if (!service.remove(validate.orderNumber(req.params.id))) {
+        return res.status(404).json({ error: 'Order not found', details: 'Refresh the order list.' })
+      }
+      res.status(204).end()
     }
   }
 }
