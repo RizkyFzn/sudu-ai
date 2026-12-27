@@ -30,7 +30,7 @@ onMounted(() => store.fetchOrders())
         </template>
       </template>
       <form v-else @submit.prevent="submit">
-        <p>Sign in to manage production orders.</p>
+        <p role="status">{{ store.feedback || 'Sign in to manage production orders.' }}</p>
         <label>Username<input v-model.trim="username" autocomplete="username" required></label>
         <label>Password<input v-model="password" type="password" autocomplete="current-password" required></label>
         <p role="alert" class="error">{{ store.error }}</p>

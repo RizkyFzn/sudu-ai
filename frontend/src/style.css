@@ -176,3 +176,7 @@ button[aria-disabled="true"] { opacity: .55; cursor: wait; }
   button:active:enabled { transform: scale(.98); }
   .score i { transition: width 250ms ease-out; }
 }
+
+@media (max-width: 420px) {
+  .connection { font-size: 0; gap: 0; }
+}

@@ -31,6 +31,30 @@ export const useOrdersStore = defineStore('ordersStore', {
       this.authenticated = true
       await this.fetchOrders()
     },
+    async changePassword(currentPassword, newPassword) {
+      if (this.saving || this.loading) return 'Please wait for the current request.'
+      this.saving = 'password'
+      try {
+        const response = await fetch('/api/change-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ currentPassword, newPassword })
+        })
+        if (!response.ok && response.status !== 401) {
+          const result = await response.json()
+          return result.details || 'Unable to change password.'
+        }
+        this.$reset()
+        this.authenticated = false
+        if (response.ok) this.feedback = 'Password changed. Sign in with your new password.'
+        else this.error = 'Session expired. Please sign in again.'
+        return ''
+      } catch {
+        return 'Unable to confirm the password change. Check your connection.'
+      } finally {
+        this.saving = ''
+      }
+    },
     async signOut() {
       if (this.loading || this.saving) return
       this.saving = 'logout'

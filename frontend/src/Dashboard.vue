@@ -4,6 +4,7 @@ import { Layers, Clock3, Loader, CircleCheck, Plus, Search, ArrowDownWideNarrow,
 import { useOrdersStore, statuses } from './ordersStore'
 import OrderTable from './OrderTable.vue'
 import CreateOrder from './CreateOrder.vue'
+import ChangePassword from './ChangePassword.vue'
 
 const store = useOrdersStore()
 const dialog = ref()
@@ -49,6 +50,7 @@ function reset() {
     <strong class="brand"><img src="./logo.png" alt="" width="54" height="36">SuDu AI</strong>
     <span class="section">Manufacturing</span>
     <span class="connection"><b :class="{ online: store.connected }"></b>{{ store.connected === null ? 'Connecting' : store.connected ? 'Connected' : 'Offline' }}</span>
+    <ChangePassword/>
     <button class="logout" :disabled="store.loading || !!store.saving" @click="store.signOut()">Sign out</button>
   </div></header>
   <main class="wrap">

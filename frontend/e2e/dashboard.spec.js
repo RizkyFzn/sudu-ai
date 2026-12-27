@@ -81,6 +81,8 @@ test('paginates, sorts, searches and filters the live API data', async ({ page }
 test('keyboard dialog, calendar, and status focus', async ({ page }) => {
   const press = key => page.keyboard.press(key)
   await press('Tab')
+  await expect(button(page, 'Change password')).toBeFocused()
+  await press('Tab')
   await expect(button(page, 'Sign out')).toBeFocused()
   await press('Tab')
   await expect(button(page, 'New order')).toBeFocused()

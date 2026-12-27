@@ -24,7 +24,7 @@ Use Node.js 24 LTS (24.15 or newer) and npm. The prototype was tested with Node 
    npm run dev
    ```
 
-3. Open [the dashboard](http://localhost:5173). Sign in as **operator** with the password generated in `backend/.env` (the value after `DASHBOARD_PASSWORD=`). Select **New order**, enter a product, whole-unit quantity and due date, then select **Create order**. Use **Start** and **Complete** to advance work. Refresh retrieves changes from other sessions.
+3. Open [the dashboard](http://localhost:5173). For the first sign-in, use **operator** with the password generated in `backend/.env` (the value after `DASHBOARD_PASSWORD=`). Select **New order**, enter a product, whole-unit quantity and due date, then select **Create order**. Use **Start** and **Complete** to advance work. Refresh retrieves changes from other sessions.
 
 The server creates `backend/db/orders.sqlite` and applies `schema.sql` on startup. Seeding runs in a transaction and skips populated databases. Dates are relative to seed time. For a blank database, omit the seed step on first use. The API binds to 127.0.0.1 on port 3000. Vite proxies `/api` to that address. If changing `PORT`, update the proxy target in `frontend/vite.config.js`. Set `FRONTEND_ORIGIN` to change the allowed browser origin for direct API calls (default `http://localhost:5173`). Serve the built frontend with a same-origin reverse proxy for `/api`.
 
@@ -46,9 +46,17 @@ This MVP assumes one tenant and one trusted operations team. A single operator a
 
 ## Authentication
 
-Run `npm run setup` once inside `backend`. It generates a random password for the **operator** account and writes it to the ignored `backend/.env` file. Running setup again preserves an existing file. If you already have a backend environment file, add a strong, unique `DASHBOARD_PASSWORD` of at least 16 characters. The API refuses to start without it. Keep this value on the server and out of frontend environment variables. Restart the backend after changing the password.
+Run `npm run setup` once inside `backend`. It generates a random password for the **operator** account and writes it to the ignored `backend/.env` file. Running setup again preserves an existing file. If you already have a backend environment file, add a strong, unique `DASHBOARD_PASSWORD` of at least 16 characters. The API requires this initial password until the first password change. Keep the file private and out of version control.
 
 Sign in through the dashboard. The browser sends the session cookie to `/api` automatically. Select **Sign out** in the header to revoke the current session. Each session lasts eight hours from login. Restarting the API clears all sessions. A request with an expired session returns 401 and the dashboard clears local orders and shows the sign-in form.
+
+### Change the operator password
+
+1. Sign in as **operator**. Select **Change password** in the header (the key icon on mobile).
+2. Enter the current password, then enter and confirm a different password of 16–128 characters. Leading and trailing spaces do not count toward the minimum.
+3. Select **Save password**. All sessions end immediately. Sign in again with the new password.
+
+The API stores a random salt and a scrypt hash in the single-row `operator_password` table inside the orders database. Once that row exists, it takes precedence over `DASHBOARD_PASSWORD` on every restart. Editing the environment file will no longer change the login. Keep the SQLite file private and include it in protected backups. A fresh database uses the initial password again.
 
 ### API clients
 
@@ -56,9 +64,10 @@ Sign in through the dashboard. The browser sends the session cookie to `/api` au
 | --- | --- | --- |
 | POST /api/login | JSON with `username` set to `operator` and `password` set to the configured secret | 204 with a session cookie. Invalid credentials return 401. |
 | GET, POST or PATCH /api/orders and its subpaths | Send the session cookie with each request | Missing, expired or revoked sessions return 401. |
+| POST /api/change-password | Session cookie and JSON with currentPassword and newPassword | 204 revokes all sessions. Missing or expired sessions return 401, an incorrect current password returns 403, and invalid passwords or repeating the current password return 400. |
 | POST /api/logout | Send the session cookie and an empty JSON object `{}` | 204, revokes the session and expires the browser cookie. |
 
-Use `Content-Type: application/json` on POST and PATCH. The login endpoint limits failed attempts to ten per IP per 15 minutes, then responds with 429. For a command-line check, run this from the backend directory with the local API running. It reads the password from the environment file and keeps the cookie in memory.
+Use `Content-Type: application/json` on POST and PATCH. Login and password changes share a limit of ten failed attempts per IP per 15 minutes. Further attempts return 429. The command-line example below uses the initial password from the environment file. After changing it, supply the current password through a secure environment variable instead.
 
 ```sh
 node --env-file=.env --input-type=module -e "
@@ -126,12 +135,12 @@ Use `npm run test:e2e -- --grep keyboard` to run just the keyboard case. For int
 
 | Local verification | Result |
 | --- | --- |
-| Backend Jest and Supertest | 14 passed |
+| Backend Jest and Supertest | 22 passed |
 | Frontend Vitest | 2 passed |
-| Playwright Chromium | 8 passed |
+| Playwright Chromium | 9 passed |
 | Vite production build | Passed |
 
-The browser suite covers failed and successful sign-in, session restoration, sign-out, validation, creation, status changes, persistence after reload, search, filtering, both sort modes, pagination, recovery after a failed refresh and keyboard focus. The 320 and 375 pixel cases check that the order details, actions, toolbar and calendar fit at phone widths in Chromium.
+The browser suite covers password changes, reauthentication, failed and successful sign-in, session restoration, sign-out, validation, creation, status changes, persistence after reload, search, filtering, both sort modes, pagination, recovery after a failed refresh and keyboard focus. The 320 and 375 pixel cases check that the order details, actions, toolbar and calendar fit at phone widths in Chromium.
 
 ### Calendar and motion
 

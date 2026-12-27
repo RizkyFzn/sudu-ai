@@ -6,3 +6,9 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','In Progress','Completed'))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS orders_status_due ON orders(status, dueDate);
+
+CREATE TABLE IF NOT EXISTS operator_password (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  salt BLOB NOT NULL,
+  hash BLOB NOT NULL
+) STRICT;
